@@ -11,8 +11,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
-fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+fun android.content.Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** A measurement line. Coordinates are in image pixels. */
 class MLine(
@@ -49,15 +52,21 @@ class Photo(
 
 object Store {
     lateinit var dir: File
-    val groups = mutableListOf<Group>()
-    val photos = mutableListOf<Photo>()
+
+    // Copy-on-write lists: the UI thread, thumbnail threads and the import thread all touch these.
+    val groups = CopyOnWriteArrayList<Group>()
+    val photos = CopyOnWriteArrayList<Photo>()
+
+    /** Shared background executor (thumbnails, import, export). Lives as long as the process. */
+    val io: ExecutorService = Executors.newFixedThreadPool(2)
 
     private fun db() = File(dir, "data.json")
     fun file(p: Photo) = File(dir, "${p.id}.jpg")
 
+    @Synchronized
     fun init(c: Context) {
         if (::dir.isInitialized) return
-        dir = File(c.filesDir, "photos").apply { mkdirs() }
+        dir = File(c.applicationContext.filesDir, "photos").apply { mkdirs() }
         try {
             if (db().exists()) {
                 val o = JSONObject(db().readText())
@@ -70,28 +79,43 @@ object Store {
                 for (i in 0 until a.length()) {
                     val x = a.getJSONObject(i)
                     val ls = x.getJSONArray("lines")
-                    photos += Photo(
-                        x.getString("id"), x.getString("title"), x.getString("group"),
-                        MutableList(ls.length()) { MLine.from(ls.getJSONObject(it)) }, x.optLong("rev")
-                    )
+                    val lines = CopyOnWriteArrayList<MLine>(List(ls.length()) { MLine.from(ls.getJSONObject(it)) })
+                    photos += Photo(x.getString("id"), x.getString("title"), x.getString("group"), lines, x.optLong("rev"))
                 }
             }
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+            // corrupt index: start with what could be read
+        }
         if (groups.isEmpty()) groups += Group("default", "Default")
     }
 
+    /** Writes the index atomically (temp file + rename) so a crash can't leave a half-written file. */
     @Synchronized
     fun save() {
-        val g = JSONArray(); groups.forEach { g.put(JSONObject().put("id", it.id).put("name", it.name)) }
+        val g = JSONArray()
+        groups.forEach { g.put(JSONObject().put("id", it.id).put("name", it.name)) }
         val a = JSONArray()
         photos.forEach { p ->
-            a.put(JSONObject().put("id", p.id).put("title", p.title).put("group", p.groupId)
-                .put("rev", p.rev).put("lines", JSONArray().also { arr -> p.lines.forEach { arr.put(it.toJson()) } }))
+            a.put(
+                JSONObject().put("id", p.id).put("title", p.title).put("group", p.groupId)
+                    .put("rev", p.rev)
+                    .put("lines", JSONArray().also { arr -> p.lines.forEach { arr.put(it.toJson()) } })
+            )
         }
-        db().writeText(JSONObject().put("groups", g).put("photos", a).toString())
+        val tmp = File(dir, "data.json.tmp")
+        tmp.writeText(JSONObject().put("groups", g).put("photos", a).toString())
+        if (!tmp.renameTo(db())) {
+            db().writeText(tmp.readText())
+            tmp.delete()
+        }
     }
 
-    fun delete(p: Photo) { photos.remove(p); file(p).delete(); save() }
+    fun delete(p: Photo) = deletePhotos(listOf(p))
+
+    fun deletePhotos(list: List<Photo>) {
+        list.forEach { photos.remove(it); file(it).delete() }
+        save()
+    }
 
     /** Copies an image (gallery or camera) into app storage, fixes EXIF rotation, limits size to 3000px. */
     fun importUri(c: Context, uri: Uri, groupId: String): Photo {
@@ -111,10 +135,15 @@ object Store {
                 else -> 0
             }
         }
-        if (deg != 0) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
-        val p = Photo(UUID.randomUUID().toString(), "Photo ${photos.size + 1}", groupId, mutableListOf(), System.currentTimeMillis())
+        if (deg != 0) {
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
+            if (rotated !== bmp) bmp.recycle()
+            bmp = rotated
+        }
+        val p = Photo(UUID.randomUUID().toString(), "Photo ${photos.size + 1}", groupId, CopyOnWriteArrayList<MLine>(), System.currentTimeMillis())
         file(p).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-        synchronized(this) { photos += p }
+        bmp.recycle()
+        photos += p
         save()
         return p
     }

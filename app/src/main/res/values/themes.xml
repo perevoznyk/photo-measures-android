@@ -13,9 +13,5 @@
         <item name="colorSurfaceContainer">#EEEDF2</item>
         <item name="colorOutline">#74777F</item>
         <item name="colorOutlineVariant">#C4C6D0</item>
-        <item name="android:statusBarColor">?attr/colorSurface</item>
-        <item name="android:navigationBarColor">?attr/colorSurface</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

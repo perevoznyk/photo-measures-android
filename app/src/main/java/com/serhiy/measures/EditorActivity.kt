@@ -15,7 +15,9 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.*
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import com.google.android.material.R as MR
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
@@ -40,9 +42,15 @@ class EditorActivity : AppCompatActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Store.init(this)
         photo = Store.photos.firstOrNull { it.id == intent.getStringExtra("id") } ?: run { finish(); return }
+        val bitmap = BitmapFactory.decodeFile(Store.file(photo).path)
+        if (bitmap == null) {
+            Toast.makeText(this, "Photo file is missing", Toast.LENGTH_SHORT).show()
+            finish(); return
+        }
 
         val toolbar = MaterialToolbar(this).apply {
             title = photo.title
@@ -53,7 +61,7 @@ class EditorActivity : AppCompatActivity() {
 
         mv = MeasureView(this)
         mv.setBackgroundColor(Color.BLACK)
-        mv.setPhoto(BitmapFactory.decodeFile(Store.file(photo).path), photo.lines)
+        mv.setPhoto(bitmap, photo.lines)
         mv.onSelection = { refreshUi() }
         mv.onCreated = { editLine(it) }
 
@@ -64,18 +72,30 @@ class EditorActivity : AppCompatActivity() {
         aExport = action(R.drawable.ic_share, "Export") { export() }
 
         val barColor = themeColor(MR.attr.colorSurfaceContainer)
-        window.navigationBarColor = barColor
         val bar = LinearLayout(this).apply {
             setBackgroundColor(barColor)
             setPadding(dp(8), dp(10), dp(8), dp(12))
             listOf(aLine, aEdit, aColor, aDelete, aExport).forEach { addView(it.root, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val header = LinearLayout(this).apply {
+            setBackgroundColor(themeColor(MR.attr.colorSurface))
             addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(themeColor(MR.attr.colorSurface))
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(mv, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        })
+        }
+        // edge-to-edge: keep the toolbar below the status bar and the action bar above the navigation bar
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val b = systemBarInsets(insets)
+            header.setPadding(b.left, b.top, b.right, 0)
+            bar.setPadding(b.left + dp(8), dp(10), b.right + dp(8), b.bottom + dp(12))
+            insets
+        }
+        setContentView(root)
         refreshUi()
     }
 
@@ -139,7 +159,7 @@ class EditorActivity : AppCompatActivity() {
             v.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(c)
-                setStroke(dp(if (on) 3 else 1), themeColor(if (on) MR.attr.colorPrimary else MR.attr.colorOutline))
+                setStroke(dp(if (on) 3 else 1), themeColor(if (on) androidx.appcompat.R.attr.colorPrimary else MR.attr.colorOutline))
             }
         }
         views.forEachIndexed { i, v -> v.setOnClickListener { sel = colors[i]; pick(sel); paint() } }
@@ -149,7 +169,8 @@ class EditorActivity : AppCompatActivity() {
         return box
     }
 
-    /** Style screen: text size, line thickness and the (single) colour selector. */
+    @Suppress("DEPRECATION")  // Slider.isTickVisible: still the simplest way to hide the tick dots
+    /** Style screen: text size, line thickness and the (single) color selector. */
     private fun pickColor(l: MLine) {
         val sizeSlider = Slider(this).apply {
             valueFrom = 0.5f; valueTo = 6f; stepSize = 0.1f
@@ -213,8 +234,7 @@ class EditorActivity : AppCompatActivity() {
                 mv.invalidate()
             }
             .setNegativeButton("Cancel", null).create()
-        d.window?.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         d.show()
         et.requestFocus()
     }
@@ -222,14 +242,7 @@ class EditorActivity : AppCompatActivity() {
     private fun export() {
         MaterialAlertDialogBuilder(this).setTitle("Export")
             .setItems(arrayOf("Save to gallery", "Share image", "Share PDF")) { _, i ->
-                val bmp = Exporter.render(photo)
-                when (i) {
-                    0 -> Toast.makeText(this,
-                        if (Exporter.saveToGallery(this, bmp, photo.title)) "Saved to Pictures/Photo measures" else "Save failed",
-                        Toast.LENGTH_SHORT).show()
-                    1 -> Exporter.shareImage(this, bmp, photo.title)
-                    else -> Exporter.sharePdf(this, bmp, photo.title)
-                }
+                Exporter.exportAsync(this, photo, i)   // 0 = gallery, 1 = image, 2 = PDF
             }.show()
     }
 

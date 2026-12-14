@@ -4,6 +4,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.util.LruCache
@@ -14,17 +15,18 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.*
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import android.graphics.drawable.GradientDrawable
-import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.view.GravityCompat
-import androidx.drawerlayout.widget.DrawerLayout
 import androidx.core.graphics.ColorUtils
-import androidx.core.view.WindowCompat
+import androidx.core.view.GravityCompat
+import androidx.core.view.ViewCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -36,7 +38,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
     private var groupId = "default"
@@ -46,8 +47,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var empty: TextView
     private lateinit var drawer: DrawerLayout
     private val camFile by lazy { File(cacheDir, "camera.jpg") }
-    private val thumbs = LruCache<String, Bitmap>(60)
-    private val pool = Executors.newFixedThreadPool(2)
+
+    // thumbnails are cached by size (KB), not by count
+    private val thumbs = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 16 / 1024).toInt().coerceAtLeast(4096)
+    ) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
+    }
 
     private val pick = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(::addPhoto) }
     private val shoot = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -55,28 +61,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Edge-to-edge is mandatory for apps targeting API 35+; status-bar icons follow the blue header.
+        val primary = themeColor(androidx.appcompat.R.attr.colorPrimary)
+        val onPrimary = themeColor(MR.attr.colorOnPrimary, Color.WHITE)
+        val lightHeader = ColorUtils.calculateLuminance(primary) > 0.5
+        enableEdgeToEdge(
+            statusBarStyle = if (lightHeader) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            else SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         Store.init(this)
-        groupId = Store.groups.first().id
+        Store.io.execute { Exporter.cleanCache(this) }
+
+        groupId = savedInstanceState?.getString("group")?.takeIf { id -> Store.groups.any { it.id == id } }
+            ?: Store.groups.first().id
         groupAdapter = GroupAdapter()
         photoAdapter = PhotoAdapter()
 
-        val primary = themeColor(MR.attr.colorPrimary)
-        val onPrimary = themeColor(MR.attr.colorOnPrimary, Color.WHITE)
         val toolbar = MaterialToolbar(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setTitleTextColor(onPrimary)
             setSubtitleTextColor(ColorUtils.setAlphaComponent(onPrimary, 200))
-            setPadding(0, 0, 0, dp(10))
         }
-        window.statusBarColor = primary
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
-            ColorUtils.calculateLuminance(primary) > 0.5
         setSupportActionBar(toolbar)
+        val header = LinearLayout(this).apply {
+            addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
 
         // --- groups panel: slides in from the left (like Gmail) ---
         val groupList = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context); adapter = groupAdapter }
-        val header = TextView(this).apply {
+        val title = TextView(this).apply {
             text = "Groups"; textSize = 22f
             setTextColor(themeColor(MR.attr.colorOnSurface))
             setPadding(dp(24), dp(24), dp(24), dp(12))
@@ -99,14 +113,16 @@ class MainActivity : AppCompatActivity() {
                 cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
             }
             isClickable = true   // don't let touches fall through to the content behind
-            addView(header)
+            elevation = dp(16).toFloat()
+            addView(title)
             addView(groupList, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(addGroup, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)).apply { setMargins(dp(16), dp(8), dp(16), dp(16)) })
         }
 
-        // --- photo grid ---
+        // --- photo grid: as many columns as the width allows ---
+        val cols = (resources.configuration.screenWidthDp / 170).coerceIn(2, 6)
         val photoList = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(context, 2); adapter = photoAdapter
+            layoutManager = GridLayoutManager(context, cols); adapter = photoAdapter
             clipToPadding = false; setPadding(dp(6), dp(8), dp(6), dp(96))
         }
         empty = TextView(this).apply {
@@ -119,26 +135,38 @@ class MainActivity : AppCompatActivity() {
             setIconResource(R.drawable.ic_add)
             setOnClickListener { newPhoto() }
         }
+        val fabParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+            .apply { setMargins(0, 0, dp(16), dp(16)) }
         // content "sheet" with rounded top corners on the blue header background
         val sheet = FrameLayout(this).apply {
             setBackgroundColor(themeColor(MR.attr.colorSurface))
             roundTop(dp(24).toFloat())
             addView(photoList, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(empty, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-            addView(fab, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(16), dp(16)) })
+            addView(fab, fabParams)
         }
         val main = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(primary)
-            addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(sheet, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
 
+        val panelWidth = minOf(dp(300), (resources.displayMetrics.widthPixels * 0.85f).toInt())
         drawer = DrawerLayout(this).apply {
             addView(main, DrawerLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(panel, DrawerLayout.LayoutParams(dp(300), MATCH_PARENT, Gravity.START))
+            addView(panel, DrawerLayout.LayoutParams(panelWidth, MATCH_PARENT, Gravity.START))
         }
-        panel.elevation = dp(16).toFloat()
+        // keep everything clear of the system bars / cutouts
+        ViewCompat.setOnApplyWindowInsetsListener(drawer) { _, insets ->
+            val b = systemBarInsets(insets)
+            header.setPadding(b.left, b.top, b.right, dp(10))
+            photoList.setPadding(dp(6) + b.left, dp(8), dp(6) + b.right, dp(96) + b.bottom)
+            fabParams.setMargins(0, 0, dp(16) + b.right, dp(16) + b.bottom)
+            fab.layoutParams = fabParams
+            panel.setPadding(b.left, b.top, 0, b.bottom)
+            insets
+        }
         setContentView(drawer)
 
         // hamburger icon opens the panel
@@ -146,13 +174,18 @@ class MainActivity : AppCompatActivity() {
         toolbar.navigationContentDescription = "Groups"
         toolbar.setNavigationOnClickListener { drawer.openDrawer(GravityCompat.START) }
 
-        // back button closes the panel first
+        // back closes the panel first
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (drawer.isDrawerOpen(GravityCompat.START)) drawer.closeDrawer(GravityCompat.START)
                 else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("group", groupId)
     }
 
     override fun onResume() { super.onResume(); refresh() }
@@ -168,18 +201,20 @@ class MainActivity : AppCompatActivity() {
     // ---------- adding photos ----------
     private fun newPhoto() {
         MaterialAlertDialogBuilder(this).setItems(arrayOf("Take photo", "From gallery")) { _, i ->
-            if (i == 0) shoot.launch(FileProvider.getUriForFile(this, "$packageName.fileprovider", camFile))
-            else pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            if (i == 0) {
+                camFile.delete()   // never import a stale picture if the camera app writes nothing
+                shoot.launch(FileProvider.getUriForFile(this, "$packageName.fileprovider", camFile))
+            } else pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }.show()
     }
 
     private fun addPhoto(uri: Uri) {
         val gid = groupId
-        pool.execute {
+        Store.io.execute {
             try {
                 val p = Store.importUri(this, uri, gid)
                 runOnUiThread { startActivity(Intent(this, EditorActivity::class.java).putExtra("id", p.id)) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 runOnUiThread { Toast.makeText(this, "Could not load the photo", Toast.LENGTH_SHORT).show() }
             }
         }
@@ -226,7 +261,7 @@ class MainActivity : AppCompatActivity() {
                 else -> {
                     val n = Store.photos.count { it.groupId == g.id }
                     confirm("Delete group \"${g.name}\" and its $n photo(s)? This cannot be undone.") {
-                        Store.photos.filter { it.groupId == g.id }.forEach { Store.delete(it) }
+                        Store.deletePhotos(Store.photos.filter { it.groupId == g.id })
                         Store.groups.remove(g)
                         if (Store.groups.isEmpty()) Store.groups += Group("default", "Default")
                         Store.save(); refresh()
@@ -242,7 +277,7 @@ class MainActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle("Photos per page")
             .setItems(arrayOf("2 per page", "3 per page", "4 per page")) { _, i ->
                 Toast.makeText(this, "Creating PDF…", Toast.LENGTH_SHORT).show()
-                pool.execute {
+                Store.io.execute {
                     try {
                         val f = Exporter.groupPdf(this, g.name, list, i + 2)
                         runOnUiThread { Exporter.send(this, f, "application/pdf") }
@@ -263,11 +298,9 @@ class MainActivity : AppCompatActivity() {
                     .setItems(Store.groups.map { it.name }.toTypedArray()) { _, gi ->
                         p.groupId = Store.groups[gi].id; Store.save(); refresh()
                     }.show()
-                3 -> Exporter.shareImage(this, Exporter.render(p), p.title)
-                4 -> Exporter.sharePdf(this, Exporter.render(p), p.title)
-                5 -> Toast.makeText(this,
-                    if (Exporter.saveToGallery(this, Exporter.render(p), p.title)) "Saved to Pictures/Photo measures" else "Save failed",
-                    Toast.LENGTH_SHORT).show()
+                3 -> Exporter.exportAsync(this, p, Exporter.IMAGE)
+                4 -> Exporter.exportAsync(this, p, Exporter.PDF)
+                5 -> Exporter.exportAsync(this, p, Exporter.GALLERY)
                 6 -> confirm("Delete \"${p.title}\"?") { Store.delete(p); refresh() }
             }
         }.show()
@@ -281,7 +314,7 @@ class MainActivity : AppCompatActivity() {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f, o)
         var s = 1
-        while (o.outWidth / s > 700) s *= 2
+        while (o.outWidth / s > 600) s *= 2
         val b = BitmapFactory.decodeFile(f, BitmapFactory.Options().apply { inSampleSize = s; inMutable = true })
             ?: return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
@@ -359,7 +392,7 @@ class MainActivity : AppCompatActivity() {
             if (cached != null) h.img.setImageBitmap(cached)
             else {
                 h.img.setImageDrawable(null)
-                pool.execute {
+                Store.io.execute {
                     val t = thumb(p)
                     thumbs.put(key, t)
                     runOnUiThread { if (h.img.tag == key) h.img.setImageBitmap(t) }

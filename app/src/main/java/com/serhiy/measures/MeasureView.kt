@@ -85,6 +85,8 @@ class MeasureView(ctx: Context) : View(ctx) {
         canvas.drawCircle(r[0], r[1], 4 * d, hp)
     }
 
+    override fun performClick(): Boolean { super.performClick(); return true }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (bmp == null) return false
         val p = toImg(e.x, e.y)
@@ -134,6 +136,7 @@ class MeasureView(ctx: Context) : View(ctx) {
                 invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
                 if (creating) {
                     creating = false; drawMode = false
                     val l = selected

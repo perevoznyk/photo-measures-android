@@ -7,6 +7,8 @@ import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.View
 import android.view.ViewOutlineProvider
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.R as MR
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textfield.TextInputEditText
@@ -37,3 +39,7 @@ fun View.roundTop(radiusPx: Float) {
     }
     clipToOutline = true
 }
+
+/** System bars + display cutout, for edge-to-edge layouts (mandatory when targeting API 35+). */
+fun systemBarInsets(insets: WindowInsetsCompat): Insets =
+    insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
