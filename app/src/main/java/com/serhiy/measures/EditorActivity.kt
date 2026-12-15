@@ -1,4 +1,4 @@
-package com.serhiy.measures
+package eu.belgium.perevoznyk.measures
 
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
@@ -141,9 +141,9 @@ class EditorActivity : AppCompatActivity() {
         style(aEdit, has); style(aColor, has); style(aDelete, has); style(aExport, true)
         supportActionBar?.title = photo.title
         supportActionBar?.subtitle = when {
-            mv.drawMode -> "Drag on the photo to draw a line"
-            has -> "Drag to move • end dots resize • top dot rotates"
-            else -> "Tap a line to select it"
+            mv.drawMode -> "Drag to draw a line"
+            has -> "Move, resize or rotate"
+            else -> "Tap a line to select"
         }
     }
 

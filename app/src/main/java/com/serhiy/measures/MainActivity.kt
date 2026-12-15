@@ -1,4 +1,4 @@
-package com.serhiy.measures
+package eu.belgium.perevoznyk.measures
 
 import android.content.DialogInterface
 import android.content.Intent

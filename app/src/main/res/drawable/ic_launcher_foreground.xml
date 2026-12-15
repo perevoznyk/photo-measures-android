@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- photo card -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M40,31 H68 A6,6 0 0 1 74,37 V55 A6,6 0 0 1 68,61 H40 A6,6 0 0 1 34,55 V37 A6,6 0 0 1 40,31 Z" />
+    <!-- sun -->
+    <path android:fillColor="#FFFFD54F"
+        android:pathData="M43,37 a3,3 0 1 0 0.01,0 Z" />
+    <!-- hills -->
+    <path android:fillColor="#FF4C7DF0"
+        android:pathData="M34,55 L46,45 L53,51 L59,45.5 L74,55 A6,6 0 0 1 68,61 H40 A6,6 0 0 1 34,55 Z" />
+    <!-- dimension line with arrowheads and end ticks -->
+    <path android:fillColor="#FFFFD54F"
+        android:pathData="M38,70 H70 V72 H38 Z M35,71 L41.5,67 V75 Z M73,71 L66.5,67 V75 Z M33,66 h2 v10 h-2 Z M73,66 h2 v10 h-2 Z" />
+</vector>

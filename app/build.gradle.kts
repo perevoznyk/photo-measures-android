@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "com.serhiy.measures"
+    namespace = "eu.belgium.perevoznyk.measures"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.serhiy.measures"
+        applicationId = "eu.belgium.perevoznyk.measures"
         minSdk = 29
         targetSdk = 37
         versionCode = 1

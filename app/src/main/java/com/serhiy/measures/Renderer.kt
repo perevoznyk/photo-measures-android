@@ -1,4 +1,4 @@
-package com.serhiy.measures
+package eu.belgium.perevoznyk.measures
 
 import android.app.Activity
 import android.content.ContentValues
